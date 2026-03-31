@@ -18,7 +18,6 @@ PROB_SMOOTH_WINDOW = 10
 
 TARGET_SHOULDER_REPS = 5
 
-# Recovery popup timing
 RECOVERY_MESSAGE_DURATION = 3  # seconds
 
 # ======================
@@ -34,7 +33,6 @@ smoother = NeckAngleSmoother(window_size=10)
 bad_start_time = None
 prev_state = "good"
 
-# Shoulder roll recovery state
 shoulder_verifier = None
 recovery_done = False
 recovery_done_time = None
@@ -48,7 +46,6 @@ def process_frame(frame, landmarks):
     global bad_start_time, prev_state
     global shoulder_verifier, recovery_done, recovery_done_time
 
-    # ---- helper ----
     def get_point(idx):
         lm = landmarks.landmark[idx]
         return (lm.x, lm.y)
@@ -58,16 +55,15 @@ def process_frame(frame, landmarks):
     left_shoulder = get_point(mp.solutions.pose.PoseLandmark.LEFT_SHOULDER)
     right_shoulder = get_point(mp.solutions.pose.PoseLandmark.RIGHT_SHOULDER)
 
-    # ---- feature extraction ----
+    # ---- rule-based features ----
     angle = calculate_neck_angle(nose, left_shoulder, right_shoulder)
     smooth_angle = smoother.update(angle)
     shoulder_diff = abs(left_shoulder[1] - right_shoulder[1])
 
-    # ---- posture issue detection ----
+    # ---- posture issues ----
     neck_issue = is_lateral_neck_tilt(smooth_angle)
     shoulder_issue = is_shoulder_imbalanced(left_shoulder, right_shoulder)
 
-    # ---- ISSUE TEXT (WHY posture is bad) ----
     issues = []
     if neck_issue:
         issues.append("Neck tilted")
@@ -76,15 +72,25 @@ def process_frame(frame, landmarks):
 
     issue_text = " | ".join(issues) if issues else "Posture looks fine"
 
-    # ---- ML prediction ----
-    raw_prob = ml_model.predict_proba([[smooth_angle, shoulder_diff]])[0][1]
-    prob_history.append(raw_prob)
+    # ======================
+    # ✅ ML PREDICTION (FIXED)
+    # ======================
+    row = []
+    for lm in landmarks.landmark:
+        row += [lm.x, lm.y, lm.z]
+
+    prediction = ml_model.predict([row])[0]
+    prob = ml_model.predict_proba([row])[0][1]
+
+    prob_history.append(prob)
     if len(prob_history) > PROB_SMOOTH_WINDOW:
         prob_history.pop(0)
 
     bad_prob = sum(prob_history) / len(prob_history)
 
-    # ---- posture timing ----
+    # ======================
+    # TIMING LOGIC
+    # ======================
     now = time.time()
     if bad_prob >= BAD_POSTURE_THRESHOLD:
         if bad_start_time is None:
@@ -101,7 +107,9 @@ def process_frame(frame, landmarks):
     elif bad_duration >= DRIFT_DURATION:
         state = "drift"
 
-    # ---- FORCE SHOULDER ROLL MODE ----
+    # ======================
+    # RECOVERY LOGIC
+    # ======================
     if state == "bad" and shoulder_issue:
         if shoulder_verifier is None:
             shoulder_verifier = ShoulderRollVerifier(
@@ -109,7 +117,6 @@ def process_frame(frame, landmarks):
             )
             recovery_done = False
 
-    # ---- ALWAYS UPDATE VERIFIER ----
     if shoulder_verifier and not recovery_done:
         completed = shoulder_verifier.update(left_shoulder, right_shoulder)
         if completed:
@@ -138,11 +145,14 @@ def process_frame(frame, landmarks):
     cv2.putText(frame, f"P(bad): {bad_prob:.2f}", (30, 80),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
 
-    # ---- SHOW ISSUE TEXT ----
     cv2.putText(frame, issue_text, (30, 120),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
 
-    # ---- SHOW REP COUNTER ----
+    # ---- ML prediction label (NEW)
+    cv2.putText(frame, f"ML: {prediction}", (30, 200),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
+
+    # ---- reps ----
     if shoulder_verifier:
         rep_text = (
             f"Shoulder Rolls: "
@@ -152,7 +162,7 @@ def process_frame(frame, landmarks):
         cv2.putText(frame, rep_text, (30, 160),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 0, 255), 2)
 
-    # ---- RECOVERY COMPLETED MESSAGE (AUTO-HIDE) ----
+    # ---- recovery message ----
     if recovery_done:
         elapsed = time.time() - recovery_done_time
         if elapsed <= RECOVERY_MESSAGE_DURATION:
@@ -161,6 +171,7 @@ def process_frame(frame, landmarks):
         else:
             recovery_done = False
             recovery_done_time = None
+
 
 # ======================
 # RUN
