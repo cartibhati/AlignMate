@@ -4,3 +4,6 @@ streamlit
 numpy
 joblib
 scikit-learn
+fastapi
+uvicorn
+websockets

@@ -7,6 +7,21 @@ import mediapipe as mp
 import cv2
 import joblib
 import time
+import pyttsx3
+import threading
+
+# ======================
+# VOICE ENGINE (NON-BLOCKING)
+# ======================
+engine = pyttsx3.init()
+last_alert_time = 0
+ALERT_COOLDOWN = 5  # seconds
+
+def speak(text):
+    def run():
+        engine.say(text)
+        engine.runAndWait()
+    threading.Thread(target=run, daemon=True).start()
 
 # ======================
 # CONFIG
@@ -17,13 +32,12 @@ MIN_BAD_DURATION = 15
 PROB_SMOOTH_WINDOW = 10
 
 TARGET_SHOULDER_REPS = 5
-
 RECOVERY_MESSAGE_DURATION = 3  # seconds
 
 # ======================
 # LOAD MODEL
 # ======================
-ml_model = joblib.load("posture_model_v2.pkl")
+ml_model = joblib.load("posture_model_v3.pkl")
 
 # ======================
 # GLOBAL STATE
@@ -31,8 +45,6 @@ ml_model = joblib.load("posture_model_v2.pkl")
 smoother = NeckAngleSmoother(window_size=10)
 
 bad_start_time = None
-prev_state = "good"
-
 shoulder_verifier = None
 recovery_done = False
 recovery_done_time = None
@@ -43,8 +55,9 @@ prob_history = []
 # FRAME PROCESSOR
 # ======================
 def process_frame(frame, landmarks):
-    global bad_start_time, prev_state
+    global bad_start_time
     global shoulder_verifier, recovery_done, recovery_done_time
+    global last_alert_time
 
     def get_point(idx):
         lm = landmarks.landmark[idx]
@@ -73,7 +86,7 @@ def process_frame(frame, landmarks):
     issue_text = " | ".join(issues) if issues else "Posture looks fine"
 
     # ======================
-    # ✅ ML PREDICTION (FIXED)
+    # ML PREDICTION (99 FEATURES)
     # ======================
     row = []
     for lm in landmarks.landmark:
@@ -82,6 +95,7 @@ def process_frame(frame, landmarks):
     prediction = ml_model.predict([row])[0]
     prob = ml_model.predict_proba([row])[0][1]
 
+    # ---- smoothing ----
     prob_history.append(prob)
     if len(prob_history) > PROB_SMOOTH_WINDOW:
         prob_history.pop(0)
@@ -92,6 +106,7 @@ def process_frame(frame, landmarks):
     # TIMING LOGIC
     # ======================
     now = time.time()
+
     if bad_prob >= BAD_POSTURE_THRESHOLD:
         if bad_start_time is None:
             bad_start_time = now
@@ -106,6 +121,15 @@ def process_frame(frame, landmarks):
         state = "bad"
     elif bad_duration >= DRIFT_DURATION:
         state = "drift"
+
+    # ======================
+    # 🔊 VOICE ALERT (FIXED)
+    # ======================
+    if state == "bad":
+        if now - last_alert_time > ALERT_COOLDOWN:
+            print("🔊 VOICE TRIGGERED")  # debug
+            speak("Sit straight")
+            last_alert_time = now
 
     # ======================
     # RECOVERY LOGIC
@@ -123,8 +147,6 @@ def process_frame(frame, landmarks):
             recovery_done = True
             recovery_done_time = time.time()
             shoulder_verifier = None
-
-    prev_state = state
 
     # ======================
     # UI
@@ -148,7 +170,6 @@ def process_frame(frame, landmarks):
     cv2.putText(frame, issue_text, (30, 120),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
 
-    # ---- ML prediction label (NEW)
     cv2.putText(frame, f"ML: {prediction}", (30, 200),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
 

@@ -31,6 +31,6 @@ accuracy = accuracy_score(y_test, y_pred)
 print(f"✅ Accuracy: {accuracy * 100:.2f}%")
 
 # Save model
-joblib.dump(model, "posture_model_v2.pkl")
+joblib.dump(model, "posture_model_v3.pkl")
 
-print("✅ Model saved as posture_model_v2.pkl")
+print("✅ Model saved as posture_model_v3.pkl")
